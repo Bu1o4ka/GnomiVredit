@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="DotAndGame.MainPage"
+             Shell.NavBarIsVisible="False" Title="Гномы-вредители" BackgroundColor="#171B19">
+    <ContentPage.Resources>
+        <Style TargetType="Label"><Setter Property="TextColor" Value="#ECE9D9" /></Style>
+        <Style TargetType="Button">
+            <Setter Property="BackgroundColor" Value="#F2CB81" />
+            <Setter Property="TextColor" Value="#211B11" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style TargetType="Picker">
+            <Setter Property="TextColor" Value="#ECE9D9" />
+            <Setter Property="TitleColor" Value="#C1C5B8" />
+            <Setter Property="BackgroundColor" Value="#29312A" />
+        </Style>
+        <Style TargetType="Entry">
+            <Setter Property="TextColor" Value="#ECE9D9" />
+            <Setter Property="PlaceholderColor" Value="#C1C5B8" />
+            <Setter Property="BackgroundColor" Value="#29312A" />
+        </Style>
+    </ContentPage.Resources>
+    <ScrollView>
+        <VerticalStackLayout Padding="18,20" Spacing="16" MaximumWidthRequest="1350">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Label Text="Гномы-вредители" FontSize="28" FontAttributes="Bold"
+                       SemanticProperties.HeadingLevel="Level1" />
+                <Button x:Name="DisconnectButton" Grid.Column="1" Text="Выйти" IsVisible="False"
+                        Clicked="DisconnectButton_Clicked" />
+            </Grid>
+            <VerticalStackLayout x:Name="LoginLayout" Spacing="10" MaximumWidthRequest="440"
+                                 HorizontalOptions="Fill">
+                <Label Text="Имя игрока" />
+                <Entry x:Name="NameEntry" Placeholder="Никнейм" MaxLength="48" />
+                <Label Text="Адрес игрового сервера" />
+                <Entry x:Name="HostEntry" Placeholder="127.0.0.1" IsSpellCheckEnabled="False" />
+                <Label Text="Отпечаток SHA-256 из консоли сервера" />
+                <Entry x:Name="FingerprintEntry" Placeholder="64 шестнадцатеричных символа"
+                       MaxLength="95" IsSpellCheckEnabled="False" />
+                <Button x:Name="ConnectButton" Text="Войти в шахту" Clicked="ConnectButton_Clicked" />
+                <Label x:Name="LoginStatus" TextColor="#F2CB81" />
+            </VerticalStackLayout>
+            <VerticalStackLayout x:Name="GameLayout" Spacing="12" IsVisible="False">
+                <Label x:Name="MatchStatus" FontSize="20" FontAttributes="Bold" />
+                <Label x:Name="ProfileLabel" TextColor="#F2CB81" />
+                <FlexLayout x:Name="Players" Wrap="Wrap" />
+                <Button x:Name="StartButton" IsVisible="False" Text="Начать партию" Clicked="StartClicked" />
+                <Border x:Name="ResultBanner" IsVisible="False" Padding="14" StrokeThickness="0"
+                        BackgroundColor="#38452F">
+                    <Label x:Name="ResultLabel" FontAttributes="Bold" FontSize="20" />
+                </Border>
+                <Border x:Name="BoardFrame" Stroke="#556352" StrokeThickness="1" IsVisible="False">
+                    <GraphicsView x:Name="GameBoard" HeightRequest="385"
+                                  StartInteraction="BoardTapped"
+                                  SemanticProperties.Description="Шахта и три закрытые цели" />
+                </Border>
+                <Label x:Name="BoardHelp" TextColor="#C1C5B8" />
+                <Label x:Name="ClueLabel" TextColor="#F2CB81" />
+                <Label x:Name="ActionStatus" TextColor="#F2CB81" />
+                <VerticalStackLayout x:Name="TurnControls" Spacing="9" IsVisible="False">
+                    <Label Text="Ваша рука" FontSize="18" FontAttributes="Bold" />
+                    <FlexLayout x:Name="Hand" Wrap="Wrap" />
+                    <Label x:Name="SelectionLabel" />
+                    <FlexLayout x:Name="Tools" Wrap="Wrap" />
+                    <Picker x:Name="PlayerPicker" Title="Выберите игрока" IsVisible="False" />
+                    <FlexLayout Wrap="Wrap">
+                        <Button x:Name="RotateButton" Text="Повернуть на 180°" Margin="0,0,8,8"
+                                IsVisible="False" Clicked="RotateClicked" />
+                        <Button x:Name="ToolButton" Text="Применить" Margin="0,0,8,8"
+                                IsVisible="False" Clicked="ToolClicked" />
+                        <Button x:Name="PassButton" Text="Сбросить и пропустить" Margin="0,0,0,8"
+                                Clicked="PassClicked" />
+                    </FlexLayout>
+                </VerticalStackLayout>
+                <FlexLayout x:Name="Rewards" Wrap="Wrap" />
+                <Button x:Name="NextButton" IsVisible="False" Text="Начать следующий раунд"
+                        Clicked="NextClicked" />
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

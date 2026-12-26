@@ -5,17 +5,17 @@ using DotAndGame.Shared;
 
 namespace DotAndGame.Server;
 
-internal sealed class TcpGameServer(int port, X509Certificate2 certificate)
+internal sealed class TcpGameServer(IPAddress address, int port, X509Certificate2 certificate)
 {
-    private readonly object _gate = new();
-    private readonly GameState _state = new();
-    private readonly Dictionary<ClientHandler, Player> _connections = new();
+    private static readonly object Gate = new();
+    private static readonly GameState State = GameState.Instance;
+    private static readonly Dictionary<ClientHandler, Player> Connections = new();
 
     public async Task RunAsync(CancellationToken shutdownToken)
     {
         using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
         CancellationToken cancellationToken = shutdown.Token;
-        var listener = new TcpListener(IPAddress.Any, port);
+        var listener = new TcpListener(address, port);
         var handlers = new HashSet<Task>();
         listener.Start();
         Console.WriteLine($"Игровой сервер слушает TCP-порт {port}.");
@@ -40,35 +40,33 @@ internal sealed class TcpGameServer(int port, X509Certificate2 certificate)
         }
     }
 
-    public bool TryJoin(ClientHandler connection, string name)
+    public string? Join(ClientHandler connection, string name)
     {
-        lock (_gate)
+        lock (Gate)
         {
-            if (_state.TryAddPlayer(name) is not { } player)
-            {
-                return false;
-            }
+            if (State.TryAddPlayer(name, out string? error) is not { } player)
+                return error;
 
             connection.Enqueue(new GameMessage
             {
                 Type = GameMessageType.Welcome,
                 PlayerId = player.Id,
-                State = _state.Snapshot(player.Id)
+                State = State.Snapshot(player.Id)
             });
-            _connections.Add(connection, player);
+            Connections.Add(connection, player);
             BroadcastState(connection);
-            return true;
+            return null;
         }
     }
 
     public void Play(ClientHandler connection, Move move)
     {
-        lock (_gate)
+        lock (Gate)
         {
-            if (!_connections.TryGetValue(connection, out Player? player))
+            if (!Connections.TryGetValue(connection, out Player? player))
                 return;
 
-            if (_state.Apply(player.Id, move, out GoalClue? clue) is { } error)
+            if (State.Apply(player.Id, move, out GoalClue? clue) is { } error)
             {
                 connection.Enqueue(new GameMessage { Type = GameMessageType.Error, Error = error });
                 return;
@@ -81,15 +79,15 @@ internal sealed class TcpGameServer(int port, X509Certificate2 certificate)
 
     public void Leave(ClientHandler connection)
     {
-        lock (_gate)
+        lock (Gate)
         {
-            if (_connections.Remove(connection, out Player? player))
+            if (Connections.Remove(connection, out Player? player))
             {
-                bool ended = _state.RemovePlayer(player.Id);
+                bool ended = State.RemovePlayer(player.Id);
                 BroadcastState();
                 if (ended)
                 {
-                    foreach (ClientHandler remaining in _connections.Keys)
+                    foreach (ClientHandler remaining in Connections.Keys)
                         remaining.Enqueue(new GameMessage
                         {
                             Type = GameMessageType.Error,
@@ -100,12 +98,12 @@ internal sealed class TcpGameServer(int port, X509Certificate2 certificate)
         }
     }
 
-    private void BroadcastState(ClientHandler? except = null)
+    private static void BroadcastState(ClientHandler? except = null)
     {
-        foreach ((ClientHandler connection, Player player) in _connections)
+        foreach ((ClientHandler connection, Player player) in Connections)
         {
             if (connection != except)
-                connection.Enqueue(new GameMessage { Type = GameMessageType.State, State = _state.Snapshot(player.Id) });
+                connection.Enqueue(new GameMessage { Type = GameMessageType.State, State = State.Snapshot(player.Id) });
         }
     }
 }

@@ -10,7 +10,6 @@ namespace DotAndGame;
 
 public partial class MainPage : ContentPage
 {
-    private readonly GameFieldDrawable _field = new();
     private readonly List<string> _clues = [];
     private TcpGameClient? _client;
     private GameSnapshot? _state;
@@ -23,13 +22,12 @@ public partial class MainPage : ContentPage
     public MainPage()
     {
         InitializeComponent();
-        GameBoard.Drawable = _field;
         BoardFrame.SizeChanged += (_, _) =>
         {
             if (BoardFrame.Width > 0)
                 GameBoard.HeightRequest = Math.Clamp(BoardFrame.Width * 0.58, 250, 560);
         };
-        HostEntry.Text = DeviceInfo.Platform == DevicePlatform.Android ? "10.0.2.2" : "127.0.0.1";
+        HostEntry.Text = DeviceInfo.Platform == DevicePlatform.Android ? "10.0.2.2" : "localhost";
         Unloaded += (_, _) => DisconnectButton_Clicked(this, EventArgs.Empty);
     }
 
@@ -39,10 +37,9 @@ public partial class MainPage : ContentPage
             return;
         string name = NameEntry.Text?.Trim() ?? "";
         string host = HostEntry.Text?.Trim() ?? "";
-        string fingerprint = (FingerprintEntry.Text ?? "").Replace(" ", "").Replace(":", "");
-        if (name.Length == 0 || host.Length == 0 || fingerprint.Length != 64 || !fingerprint.All(Uri.IsHexDigit))
+        if (name.Length == 0 || host.Length == 0)
         {
-            LoginStatus.Text = "Проверьте имя, адрес и отпечаток SHA-256.";
+            LoginStatus.Text = "Введите имя и адрес сервера.";
             return;
         }
 
@@ -52,7 +49,7 @@ public partial class MainPage : ContentPage
         LoginStatus.Text = "Подключение…";
         try
         {
-            GameMessage? initial = await client.ConnectAsync(host, 8888, name, fingerprint);
+            GameMessage? initial = await client.ConnectAsync(host, 8888, name);
             if (_client != client)
                 return;
             if (initial?.Type != GameMessageType.Welcome || initial.PlayerId is not { } playerId ||
@@ -86,7 +83,7 @@ public partial class MainPage : ContentPage
         }
         catch (AuthenticationException)
         {
-            EndSession(client, "Проверьте отпечаток TLS в консоли сервера.");
+            EndSession(client, "Не удалось проверить сертификат сервера. Проверьте адрес и доверие к сертификату.");
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or JsonException
             or OperationCanceledException or ArgumentException)
@@ -117,7 +114,7 @@ public partial class MainPage : ContentPage
         MatchStatus.Text = state.Phase switch
         {
             GamePhase.Lobby => $"Игроки: {state.Players.Length}/{MatchLimits.MaxPlayers} · для старта нужно {MatchLimits.MinPlayers}",
-            GamePhase.Playing => $"Раунд {state.Round}/3 · {(state.ActivePlayerId == _myId ? "ваш ход" : $"ходит {activeName}")} · колода {state.DeckCount}",
+            GamePhase.Playing => $"Раунд {state.Round}/3 · {(state.ActivePlayerId == _myId ? "ваш ход" : $"ходит {activeName}")}",
             GamePhase.Rewards => $"Раунд {state.Round}/3 · золото выбирает {activeName}",
             GamePhase.RoundOver => $"Раунд {state.Round}/3 завершён",
             _ => "Партия завершена"
@@ -125,6 +122,10 @@ public partial class MainPage : ContentPage
         string name = state.Players.FirstOrDefault(player => player.Id == _myId)?.Name ?? "";
         ProfileLabel.Text = state.YourRole is { } role
             ? $"{name} · {RoleName(role)} · золото {state.YourScore}" : name;
+        RoleCard.IsVisible = state.YourRole.HasValue;
+        RoleCard.Source = state.YourRoleArtwork is { } roleArtwork ? roleArtwork + ".jpg" : "back_role.jpg";
+        DeckStatus.IsVisible = state.Phase == GamePhase.Playing;
+        DeckCountLabel.Text = $"Колода: {state.DeckCount}";
         Players.Children.Clear();
         foreach (PlayerView player in state.Players)
         {
@@ -137,30 +138,36 @@ public partial class MainPage : ContentPage
                 details += $"\n{RoleName(revealed)}";
             if (player.Score is { } score)
                 details += $" · золото {score}";
+            var playerCard = new HorizontalStackLayout { Spacing = 8 };
+            if (state.Phase != GamePhase.Lobby)
+            {
+                playerCard.Children.Add(new Image
+                {
+                    WidthRequest = 28, HeightRequest = 40,
+                    Source = (player.RevealedRoleArtwork ?? "back_role") + ".jpg"
+                });
+            }
+            playerCard.Children.Add(new Label
+            {
+                Text = player.Name + details, MaxLines = 3, LineBreakMode = LineBreakMode.TailTruncation,
+                FontAttributes = player.Id == state.ActivePlayerId ? FontAttributes.Bold : FontAttributes.None,
+                VerticalOptions = LayoutOptions.Center
+            });
             Players.Children.Add(new Border
             {
                 Padding = new Thickness(10, 7), Margin = new Thickness(0, 0, 8, 8),
                 BackgroundColor = Color.FromArgb("#29312A"), Stroke = Color.FromArgb(player.Color), StrokeThickness = 2,
-                Content = new Label { Text = player.Name + details, MaxLines = 3, LineBreakMode = LineBreakMode.TailTruncation,
-                    FontAttributes = player.Id == state.ActivePlayerId ? FontAttributes.Bold : FontAttributes.None }
+                Content = playerCard
             });
         }
         PlayerPicker.ItemsSource = state.Players.Select(player => player.Name).ToArray();
         PlayerPicker.SelectedIndex = Array.FindIndex(state.Players, player => player.Id == _myId);
         BoardFrame.IsVisible = state.Board.Length > 0;
-        _field.Board = state.Board;
-        if (previous is not null && previous.Round == state.Round && state.Board.FirstOrDefault(tile =>
-                tile.Kind == BoardKind.Tunnel && !previous.Board.Any(old => old.Cell == tile.Cell)) is { } placed)
-        {
-            GameBoard.AbortAnimation("TunnelAdded");
-            _field.AnimatedCell = placed.Cell;
-            _field.RevealProgress = 0.2f;
-            new Animation(value =>
-            {
-                _field.RevealProgress = (float)value;
-                GameBoard.Invalidate();
-            }, 0.2, 1).Commit(GameBoard, "TunnelAdded", 16, 320, Easing.CubicOut);
-        }
+        Cell? addedCell = previous is not null && previous.Round == state.Round
+            ? state.Board.FirstOrDefault(tile => tile.Kind == BoardKind.Tunnel &&
+                !previous.Board.Any(old => old.Cell == tile.Cell))?.Cell
+            : null;
+        GameBoard.Show(state.Board, addedCell);
         UpdateControls();
         ShowResult(state, previous);
     }
@@ -207,27 +214,32 @@ public partial class MainPage : ContentPage
         Hand.Children.Clear();
         foreach (Card card in state.Hand)
         {
-            Button button = Choice(CardName(card), _selectedCard == card);
-            button.IsEnabled = CanPlay;
-            button.Clicked += (_, _) =>
+            bool isSelected = _selectedCard == card;
+            Hand.Children.Add(CardChoice(card.Artwork, CardName(card), CanPlay, isSelected, isSelected && _flipped, (_, _) =>
             {
                 _selectedCard = card;
                 _selectedTool = card.Tools.Length == 1 ? card.Tools[0] : null;
                 _flipped = false;
                 UpdateControls();
-            };
-            Hand.Children.Add(button);
+            }));
         }
         SelectionLabel.Text = _selectedCard is { } selected ? $"Выбрано: {CardName(selected)}" : "";
         BoardHelp.Text = _selectedCard?.Kind switch
         {
             CardKind.Tunnel => "Выберите свободную клетку возле тоннеля.",
-            CardKind.Map => "Коснитесь ? чтобы посмотреть цель тайно.",
+            CardKind.Map => "Коснитесь закрытой цели, чтобы посмотреть её тайно.",
             CardKind.Collapse => "Выберите тоннель, который хотите обрушить.",
-            _ => BoardFrame.IsVisible ? "В — вход, ? — закрытая цель, ◆ — золото." : ""
+            _ => ""
         };
         RotateButton.IsVisible = _selectedCard?.Kind == CardKind.Tunnel;
         RotateButton.IsEnabled = CanPlay;
+        string? preview = _selectedCard is { Kind: CardKind.Tunnel } ? _selectedCard.Artwork : null;
+        BoardPreview.IsVisible = preview is not null;
+        if (preview is not null)
+        {
+            BoardPreview.Source = preview + ".jpg";
+            BoardPreview.Rotation = _flipped ? 180 : 0;
+        }
         PlayerPicker.IsVisible = ToolButton.IsVisible = _selectedCard?.Kind is CardKind.Break or CardKind.Repair;
         PlayerPicker.IsEnabled = CanPlay;
         ToolButton.IsEnabled = CanPlay && _selectedTool.HasValue;
@@ -244,10 +256,6 @@ public partial class MainPage : ContentPage
         }
         PassButton.IsEnabled = CanPlay && (_selectedCard is not null || state.Hand.Length == 0);
         PassButton.Text = state.Hand.Length == 0 ? "Пропустить" : "Сбросить и пропустить";
-        _field.Preview = _selectedCard?.Kind == CardKind.Tunnel ? _selectedCard.Exits : null;
-        _field.FlippedPreview = _flipped;
-        _field.DeadEndPreview = _selectedCard?.DeadEnd ?? false;
-        GameBoard.Invalidate();
 
         Rewards.Children.Clear();
         if (state.Offer is { } offer)
@@ -255,15 +263,15 @@ public partial class MainPage : ContentPage
             for (int i = 0; i < offer.Values.Length; i++)
             {
                 int index = i;
-                Button button = Choice($"Взять золото: {offer.Values[i]}", false);
-                button.IsEnabled = !_pending;
-                button.Clicked += async (_, _) => await SendAsync(new Move(MoveKind.TakeGold, RewardIndex: index));
-                Rewards.Children.Add(button);
+                int value = offer.Values[i];
+                Rewards.Children.Add(CardChoice($"gold_{value}", $"Взять золото: {value}", !_pending, false, false,
+                    async (_, _) => await SendAsync(new Move(MoveKind.TakeGold, RewardIndex: index))));
             }
         }
-        StartButton.IsVisible = state.Phase == GamePhase.Lobby && state.Players.FirstOrDefault()?.Id == _myId;
+        bool isHost = state.Players.FirstOrDefault()?.Id == _myId;
+        StartButton.IsVisible = state.Phase == GamePhase.Lobby && isHost;
         StartButton.IsEnabled = !_pending && state.Players.Length >= MatchLimits.MinPlayers;
-        NextButton.IsVisible = state.Phase == GamePhase.RoundOver;
+        NextButton.IsVisible = state.Phase == GamePhase.RoundOver && isHost;
         NextButton.IsEnabled = !_pending;
     }
 
@@ -274,10 +282,39 @@ public partial class MainPage : ContentPage
         TextColor = Color.FromArgb(selected ? "#211B11" : "#ECE9D9")
     };
 
-    private async void BoardTapped(object? sender, TouchEventArgs e)
+    private static View CardChoice(string? artwork, string text, bool enabled, bool selected, bool flipped,
+        EventHandler clicked)
+    {
+        if (artwork is null)
+        {
+            Button fallback = Choice(text, selected);
+            fallback.IsEnabled = enabled;
+            fallback.Clicked += clicked;
+            return fallback;
+        }
+
+        const double height = 116;
+        var button = new ImageButton
+        {
+            Source = artwork + ".jpg", Aspect = Aspect.AspectFit, Padding = 0,
+            BackgroundColor = Colors.Transparent, Rotation = flipped ? 180 : 0,
+            WidthRequest = height * GameField.CardAspect, HeightRequest = height,
+            IsEnabled = enabled
+        };
+        SemanticProperties.SetDescription(button, text);
+        ToolTipProperties.SetText(button, text);
+        button.Clicked += clicked;
+        return new Border
+        {
+            Content = button, Padding = 2, Margin = new Thickness(0, 0, 8, 8),
+            Stroke = selected ? Color.FromArgb("#F2CB81") : Colors.Transparent, StrokeThickness = 2
+        };
+    }
+
+    private async void BoardTapped(object? sender, TappedEventArgs e)
     {
         if (CanPlay && _selectedCard is { Kind: CardKind.Tunnel or CardKind.Collapse or CardKind.Map } card &&
-            e.Touches.Length > 0 && _field.TryGetCell(e.Touches[0], out Cell cell))
+            e.GetPosition(GameBoard) is { } point && GameBoard.TryGetCell(point, out Cell cell))
             await SendAsync(new Move(MoveKind.Play, card.Id, cell, _flipped));
     }
 

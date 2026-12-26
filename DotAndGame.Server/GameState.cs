@@ -22,18 +22,30 @@ public sealed class GameState
     private Cell _goldCell;
     private Role? _roundWinner;
 
-    public GameState() : this(Random.Shared) { }
+    public static GameState Instance { get; } = new(Random.Shared);
 
-    public GameState(Random random) => _random = random;
+    internal GameState(Random random) => _random = random;
 
-    public Player? TryAddPlayer(string name)
+    public Player? TryAddPlayer(string name) => TryAddPlayer(name, out _);
+
+    internal Player? TryAddPlayer(string name, out string? error)
     {
-        if (_phase != GamePhase.Lobby || _players.Count == MatchLimits.MaxPlayers)
+        name = name.Trim();
+        if (_players.Any(seat => string.Equals(seat.Player.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            error = "Этот никнейм уже занят. Введите другой.";
             return null;
+        }
+        if (_phase != GamePhase.Lobby || _players.Count == MatchLimits.MaxPlayers)
+        {
+            error = "Партия уже началась или в комнате нет свободных мест.";
+            return null;
+        }
 
         string color = Colors.First(color => _players.All(seat => seat.Player.Color != color));
         var player = new Player(Guid.NewGuid().ToString("N"), name, color);
         _players.Add(new Seat(player));
+        error = null;
         return player;
     }
 
@@ -70,12 +82,12 @@ public sealed class GameState
             _deck.Count,
             _players.Select(seat => new PlayerView(seat.Player.Id, seat.Player.Name, seat.Player.Color,
                 seat.Hand.Count, [.. seat.Broken], revealRoles ? seat.Role : null,
-                _phase == GamePhase.Finished ? seat.Score : null)).ToArray(),
+                _phase == GamePhase.Finished ? seat.Score : null, revealRoles ? seat.RoleArtwork : null)).ToArray(),
             [.. _board.Values], _phase == GamePhase.Lobby ? null : own.Role, [.. own.Hand],
             own.Score, _phase == GamePhase.Rewards && own == _players[_active] ? new GoldOffer([.. _offer]) : null,
             _roundWinner, _phase == GamePhase.Finished
                 ? _players.Where(seat => seat.Score == maxScore).Select(seat => seat.Player.Id).ToArray()
-                : []);
+                : [], _phase == GamePhase.Lobby ? null : own.RoleArtwork);
     }
 
     public string? Apply(string id, Move move, out GoalClue? clue)
@@ -87,6 +99,8 @@ public sealed class GameState
             return StartMatch(id);
         if (move.Kind == MoveKind.NextRound && _phase == GamePhase.RoundOver)
         {
+            if (_players[0].Player.Id != id)
+                return "Следующий раунд может начать только ведущий.";
             StartRound(_nextStarter);
             return null;
         }
@@ -157,7 +171,7 @@ public sealed class GameState
                         _board[site.Step(direction)].Exits.HasFlag(Tunnels.Flip(direction))))
                     return "Стыки должны совпадать, а новый тоннель должен соединяться со входом.";
 
-                _board.Add(site, new BoardTile(site, BoardKind.Tunnel, exits, card.DeadEnd));
+                _board.Add(site, new BoardTile(site, BoardKind.Tunnel, exits, card.DeadEnd, card.Artwork, move.Flipped));
                 foundGold = RevealGoals();
                 return null;
 
@@ -237,17 +251,15 @@ public sealed class GameState
                     continue;
 
                 bool gold = goal == _goldCell;
-                Exits shape = gold ? Exits.North | Exits.South | Exits.West
-                    : goal == Goals.First(cell => cell != _goldCell)
-                        ? Exits.North | Exits.West : Exits.South | Exits.West;
+                bool westRock = goal == Goals.First(cell => cell != _goldCell);
+                string artwork = gold ? "goal_gold" : westRock ? "goal_rock_west" : "goal_rock_east";
+                Exits shape = gold ? Exits.All : Exits.South | (westRock ? Exits.West : Exits.East);
                 Exits flipped = Tunnels.Flip(shape);
-                if (!MatchesNeighbors(goal, shape) || (shape & incoming) == 0)
-                {
-                    if (MatchesNeighbors(goal, flipped) && (flipped & incoming) != 0 ||
-                        (shape & incoming) == 0)
-                        shape = flipped;
-                }
-                _board[goal] = new BoardTile(goal, gold ? BoardKind.Gold : BoardKind.Rock, shape);
+                bool rotate = flipped != shape &&
+                    (!MatchesNeighbors(goal, shape) || (shape & incoming) == 0) &&
+                    ((MatchesNeighbors(goal, flipped) && (flipped & incoming) != 0) || (shape & incoming) == 0);
+                _board[goal] = new BoardTile(goal, gold ? BoardKind.Gold : BoardKind.Rock,
+                    rotate ? flipped : shape, Artwork: artwork, Flipped: rotate);
                 foundGold |= gold;
                 revealed = true;
             }
@@ -308,7 +320,7 @@ public sealed class GameState
         if (_players[0].Player.Id != id)
             return "Партию может начать только ведущий.";
         if (_players.Count < MatchLimits.MinPlayers)
-            return $"Для начала партии нужно минимум {MatchLimits.MinPlayers} игрока.";
+            return $"Для нач    ала партии нужно минимум {MatchLimits.MinPlayers} игрока.";
 
         int[] nuggets = [.. Enumerable.Repeat(1, 16), .. Enumerable.Repeat(2, 8), .. Enumerable.Repeat(3, 4)];
         _random.Shuffle(nuggets);
@@ -345,10 +357,13 @@ public sealed class GameState
         _deck.Clear();
         foreach (Card card in cards)
             _deck.Push(card);
+        int minerIndex = 0;
+        int saboteurIndex = 0;
         for (int i = 0; i < playerCount; i++)
         {
             Seat seat = _players[i];
             seat.Role = roleSlots.AsSpan(0, saboteurCount).Contains(i) ? Role.Saboteur : Role.Miner;
+            seat.RoleArtwork = seat.Role == Role.Miner ? $"miner_{minerIndex++}" : $"saboteur_{saboteurIndex++}";
             seat.Broken.Clear();
             seat.Hand.Clear();
             for (int j = 0; j < handSize; j++)
@@ -359,33 +374,42 @@ public sealed class GameState
     private static Card[] CreateDeck()
     {
         List<Card> cards = [];
-        void Add(int count, CardKind kind, Exits exits = Exits.None, bool deadEnd = false, params Tool[] tools)
+        void Add(int count, CardKind kind, string artwork, params Tool[] tools)
         {
             for (int i = 0; i < count; i++)
-                cards.Add(new Card(cards.Count + 1, kind, exits, deadEnd, tools));
+                cards.Add(new Card(cards.Count + 1, kind, Exits.None, false, tools, artwork));
         }
 
         const Exits n = Exits.North, e = Exits.East, s = Exits.South, w = Exits.West;
-        Add(4, CardKind.Tunnel, n | s);
-        Add(3, CardKind.Tunnel, e | w);
-        Add(4, CardKind.Tunnel, n | e);
-        Add(4, CardKind.Tunnel, n | w);
-        Add(5, CardKind.Tunnel, n | e | w);
-        Add(5, CardKind.Tunnel, n | e | s);
-        Add(6, CardKind.Tunnel, Exits.All);
-        foreach (Exits mask in new[] { n, w, n | s, e | w, n | e, n | w, n | e | w, n | e | s, Exits.All })
-            Add(1, CardKind.Tunnel, mask, true);
+        void Path(int page, int slot, Exits exits, bool deadEnd = false) =>
+            cards.Add(new Card(cards.Count + 1, CardKind.Tunnel, exits, deadEnd, [], $"tunnel_{page:00}_{slot}"));
 
-        foreach (Tool tool in Enum.GetValues<Tool>())
+        // Numbered slots follow the printed sheets, from left to right and top to bottom.
+        Path(7, 1, n | e | w); Path(7, 2, Exits.All); Path(7, 3, Exits.All);
+        Path(7, 4, n | s | w); Path(7, 5, n | s | w); Path(7, 6, s, true);
+        Path(7, 7, n | e | s); Path(7, 8, n | w); Path(7, 9, n | s | w, true);
+        Path(9, 1, n | w); Path(9, 2, n | s, true); Path(9, 3, n | e | s);
+        Path(9, 4, e | w); Path(9, 5, e | w); Path(9, 6, n | e);
+        Path(9, 7, n | s); Path(9, 8, e | s); Path(9, 9, s | w);
+        Path(11, 1, e | s | w); Path(11, 2, n | e); Path(11, 3, n | s);
+        Path(11, 4, n | e | w); Path(11, 5, n | s); Path(11, 6, n | s);
+        Path(11, 7, n | e); Path(11, 8, n | e | s); Path(11, 9, s | w, true);
+        Path(13, 1, Exits.All); Path(13, 2, e | s); Path(13, 3, e | w);
+        Path(13, 4, Exits.All, true); Path(13, 5, s | w); Path(13, 6, n | e | w);
+        Path(13, 7, w, true); Path(13, 8, n | e | w); Path(13, 9, Exits.All);
+        Path(15, 1, Exits.All); Path(15, 2, e | s, true); Path(15, 3, e | w, true);
+        Path(15, 5, n | e | w, true);
+
+        foreach ((Tool tool, string name) in new[] { (Tool.Lamp, "lamp"), (Tool.Cart, "cart"), (Tool.Pick, "pick") })
         {
-            Add(3, CardKind.Break, tools: [tool]);
-            Add(2, CardKind.Repair, tools: [tool]);
+            Add(3, CardKind.Break, $"break_{name}", tool);
+            Add(2, CardKind.Repair, $"repair_{name}", tool);
         }
-        Add(1, CardKind.Repair, tools: [Tool.Lamp, Tool.Cart]);
-        Add(1, CardKind.Repair, tools: [Tool.Lamp, Tool.Pick]);
-        Add(1, CardKind.Repair, tools: [Tool.Cart, Tool.Pick]);
-        Add(3, CardKind.Collapse);
-        Add(6, CardKind.Map);
+        Add(1, CardKind.Repair, "repair_lamp_cart", Tool.Lamp, Tool.Cart);
+        Add(1, CardKind.Repair, "repair_lamp_pick", Tool.Lamp, Tool.Pick);
+        Add(1, CardKind.Repair, "repair_cart_pick", Tool.Cart, Tool.Pick);
+        Add(3, CardKind.Collapse, "collapse");
+        Add(6, CardKind.Map, "map");
         return [.. cards];
     }
 
@@ -395,6 +419,7 @@ public sealed class GameState
         public List<Card> Hand { get; } = [];
         public HashSet<Tool> Broken { get; } = [];
         public Role Role { get; set; }
+        public string? RoleArtwork { get; set; }
         public int Score { get; set; }
     }
 }

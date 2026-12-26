@@ -9,6 +9,20 @@ namespace DotAndGame.Server.UnitTests;
 public class GameStateTests
 {
     [TestMethod]
+    public void NicknamesAreUniqueUntilPlayerLeaves()
+    {
+        var game = new GameState(new Random(1));
+        Player first = game.TryAddPlayer("Гном")!;
+
+        Assert.IsNull(game.TryAddPlayer("Гном"));
+        Assert.IsNull(game.TryAddPlayer("  гНОМ  "));
+        Assert.HasCount(1, game.Snapshot(first.Id).Players);
+
+        game.RemovePlayer(first.Id);
+        Assert.IsNotNull(game.TryAddPlayer("гном"));
+    }
+
+    [TestMethod]
     public void OnlyHostCanStartWithEnoughPlayersAndPlaysFirst()
     {
         var game = new GameState(new Random(1));
@@ -203,7 +217,12 @@ public class GameStateTests
             Assert.AreEqual(Role.Saboteur, state.RoundWinner);
             Assert.AreEqual(0, state.DeckCount);
             if (round < 3)
+            {
+                Assert.AreEqual("Следующий раунд может начать только ведущий.",
+                    game.Apply(players[1].Id, new Move(MoveKind.NextRound), out _));
+                Assert.AreEqual(GamePhase.RoundOver, game.Snapshot(players[0].Id).Phase);
                 Assert.IsNull(game.Apply(players[0].Id, new Move(MoveKind.NextRound), out _));
+            }
         }
         GameSnapshot finished = game.Snapshot(players[0].Id);
         Assert.AreEqual(GamePhase.Finished, finished.Phase);

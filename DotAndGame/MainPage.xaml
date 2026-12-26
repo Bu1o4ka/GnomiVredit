@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:graphics="clr-namespace:DotAndGame.Graphics"
              x:Class="DotAndGame.MainPage"
              Shell.NavBarIsVisible="False" Title="Гномы-вредители" BackgroundColor="#171B19">
     <ContentPage.Resources>
@@ -34,26 +35,37 @@
                 <Label Text="Имя игрока" />
                 <Entry x:Name="NameEntry" Placeholder="Никнейм" MaxLength="48" />
                 <Label Text="Адрес игрового сервера" />
-                <Entry x:Name="HostEntry" Placeholder="127.0.0.1" IsSpellCheckEnabled="False" />
-                <Label Text="Отпечаток SHA-256 из консоли сервера" />
-                <Entry x:Name="FingerprintEntry" Placeholder="64 шестнадцатеричных символа"
-                       MaxLength="95" IsSpellCheckEnabled="False" />
+                <Entry x:Name="HostEntry" Placeholder="localhost" IsSpellCheckEnabled="False" />
                 <Button x:Name="ConnectButton" Text="Войти в шахту" Clicked="ConnectButton_Clicked" />
                 <Label x:Name="LoginStatus" TextColor="#F2CB81" />
             </VerticalStackLayout>
             <VerticalStackLayout x:Name="GameLayout" Spacing="12" IsVisible="False">
-                <Label x:Name="MatchStatus" FontSize="20" FontAttributes="Bold" />
-                <Label x:Name="ProfileLabel" TextColor="#F2CB81" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Label x:Name="MatchStatus" FontSize="20" FontAttributes="Bold" VerticalOptions="Center" />
+                    <HorizontalStackLayout x:Name="DeckStatus" Grid.Column="1" Spacing="6" IsVisible="False">
+                        <Image Source="back_deck.jpg" WidthRequest="28" HeightRequest="40" />
+                        <Label x:Name="DeckCountLabel" VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+                </Grid>
+                <HorizontalStackLayout Spacing="8">
+                    <Image x:Name="RoleCard" WidthRequest="42" HeightRequest="60" IsVisible="False" />
+                    <Label x:Name="ProfileLabel" TextColor="#F2CB81" VerticalOptions="Center" />
+                </HorizontalStackLayout>
                 <FlexLayout x:Name="Players" Wrap="Wrap" />
                 <Button x:Name="StartButton" IsVisible="False" Text="Начать партию" Clicked="StartClicked" />
                 <Border x:Name="ResultBanner" IsVisible="False" Padding="14" StrokeThickness="0"
                         BackgroundColor="#38452F">
                     <Label x:Name="ResultLabel" FontAttributes="Bold" FontSize="20" />
                 </Border>
+                <Image x:Name="BoardPreview" WidthRequest="35" HeightRequest="50" HorizontalOptions="End"
+                       IsVisible="False" SemanticProperties.Description="Выбранный тоннель" />
                 <Border x:Name="BoardFrame" Stroke="#556352" StrokeThickness="1" IsVisible="False">
-                    <GraphicsView x:Name="GameBoard" HeightRequest="385"
-                                  StartInteraction="BoardTapped"
-                                  SemanticProperties.Description="Шахта и три закрытые цели" />
+                    <graphics:GameField x:Name="GameBoard" HeightRequest="385" BackgroundColor="#202720"
+                                        SemanticProperties.Description="Шахта и три цели">
+                        <graphics:GameField.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="BoardTapped" />
+                        </graphics:GameField.GestureRecognizers>
+                    </graphics:GameField>
                 </Border>
                 <Label x:Name="BoardHelp" TextColor="#C1C5B8" />
                 <Label x:Name="ClueLabel" TextColor="#F2CB81" />

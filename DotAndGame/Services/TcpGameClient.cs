@@ -1,6 +1,5 @@
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text.Json;
 using DotAndGame.Shared;
 
@@ -14,13 +13,11 @@ public sealed class TcpGameClient : IDisposable
     private GameMessageReader? _reader;
     private StreamWriter? _writer;
 
-    public async Task<GameMessage?> ConnectAsync(string host, int port, string name, string fingerprint)
+    public async Task<GameMessage?> ConnectAsync(string host, int port, string name)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await _socket.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
-        var stream = new SslStream(_socket.GetStream(), false, (_, certificate, _, _) =>
-            string.Equals(certificate?.GetCertHashString(HashAlgorithmName.SHA256), fingerprint,
-                StringComparison.OrdinalIgnoreCase));
+        var stream = new SslStream(_socket.GetStream());
         _stream = stream;
         await stream.AuthenticateAsClientAsync(
             new SslClientAuthenticationOptions { TargetHost = host }, timeout.Token).ConfigureAwait(false);

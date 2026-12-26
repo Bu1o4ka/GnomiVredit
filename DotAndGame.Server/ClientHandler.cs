@@ -41,9 +41,9 @@ internal sealed class ClientHandler(TcpClient socket, X509Certificate2 certifica
                 return;
             }
 
-            if (!server.TryJoin(this, name))
+            if (server.Join(this, name) is { } error)
             {
-                await SendErrorAsync(writer, "Партия уже началась или в комнате нет свободных мест.", handshake.Token);
+                await SendErrorAsync(writer, error, handshake.Token);
                 return;
             }
 

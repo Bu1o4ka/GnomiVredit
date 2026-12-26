@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DotAndGame.Shared\DotAndGame.Shared.csproj" />
+    <InternalsVisibleTo Include="DotAndGame.Server.UnitTests" />
   </ItemGroup>
 </Project>
